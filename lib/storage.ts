@@ -1,5 +1,6 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { Layer, PageState } from './types';
+import { ppError, ppLog, ppWarn } from './logger';
 
 interface PixelPerfectDB extends DBSchema {
   blobs: {
@@ -16,43 +17,76 @@ let dbPromise: Promise<IDBPDatabase<PixelPerfectDB>> | null = null;
 
 function getDb(): Promise<IDBPDatabase<PixelPerfectDB>> {
   if (!dbPromise) {
+    ppLog('storage', 'IndexedDB: opening database', { name: DB_NAME, version: DB_VERSION });
     dbPromise = openDB<PixelPerfectDB>(DB_NAME, DB_VERSION, {
       upgrade(db) {
+        ppLog('storage', 'IndexedDB: upgrade', { stores: [...db.objectStoreNames] });
         if (!db.objectStoreNames.contains('blobs')) {
           db.createObjectStore('blobs', { keyPath: 'key' });
+          ppLog('storage', 'IndexedDB: created blobs store');
         }
       },
+    }).then((db) => {
+      ppLog('storage', 'IndexedDB: open success');
+      return db;
+    }).catch((err) => {
+      ppError('storage', 'IndexedDB: open failed', { error: String(err) });
+      throw err;
     });
   }
   return dbPromise;
 }
 
 export async function saveBlob(key: string, blob: Blob, mimeType: string): Promise<void> {
+  ppLog('storage', 'saveBlob start', { key, mimeType, size: blob.size });
   const db = await getDb();
   await db.put('blobs', { key, blob, mimeType });
+  ppLog('storage', 'saveBlob done', { key, size: blob.size });
 }
 
 export async function getBlob(key: string): Promise<{ blob: Blob; mimeType: string } | undefined> {
+  ppLog('storage', 'getBlob start', { key });
   const db = await getDb();
   const record = await db.get('blobs', key);
-  if (!record) return undefined;
+  if (!record) {
+    ppWarn('storage', 'getBlob: NOT FOUND', { key });
+    return undefined;
+  }
+  ppLog('storage', 'getBlob done', { key, mimeType: record.mimeType, size: record.blob.size });
   return { blob: record.blob, mimeType: record.mimeType };
 }
 
 export async function deleteBlob(key: string): Promise<void> {
+  ppLog('storage', 'deleteBlob', { key });
   const db = await getDb();
   await db.delete('blobs', key);
+  ppLog('storage', 'deleteBlob done', { key });
 }
 
 export async function loadPageState(urlKey: string): Promise<PageState | null> {
   const key = STORAGE_PREFIX + urlKey;
+  ppLog('storage', 'loadPageState', { urlKey, storageKey: key });
   const result = await chrome.storage.local.get(key);
-  return (result[key] as PageState) ?? null;
+  const state = (result[key] as PageState) ?? null;
+  ppLog('storage', 'loadPageState result', {
+    urlKey,
+    found: !!state,
+    layerCount: state?.layers.length ?? 0,
+    activeLayerId: state?.activeLayerId,
+  });
+  return state;
 }
 
 export async function savePageState(state: PageState): Promise<void> {
   const key = STORAGE_PREFIX + state.urlKey;
+  ppLog('storage', 'savePageState', {
+    urlKey: state.urlKey,
+    layerCount: state.layers.length,
+    activeLayerId: state.activeLayerId,
+    overlayVisible: state.overlayVisible,
+  });
   await chrome.storage.local.set({ [key]: state });
+  ppLog('storage', 'savePageState done', { urlKey: state.urlKey });
 }
 
 export async function removeLayerBlob(layer: Layer): Promise<void> {
@@ -70,16 +104,33 @@ export function debounce<T extends (...args: Parameters<T>) => void>(
   };
 }
 
-/** Request blob from background service worker (extension IndexedDB). */
 export async function fetchBlobFromExtension(
   blobKey: string,
 ): Promise<{ data: ArrayBuffer; mimeType: string } | null> {
-  const response = await chrome.runtime.sendMessage({ type: 'REQUEST_BLOB', blobKey }) as
-    | { data?: ArrayBuffer; mimeType?: string; error?: string }
-    | undefined;
+  ppLog('storage', 'fetchBlobFromExtension → REQUEST_BLOB', { blobKey });
+  let response: { data?: ArrayBuffer; mimeType?: string; error?: string } | undefined;
+  try {
+    response = await chrome.runtime.sendMessage({ type: 'REQUEST_BLOB', blobKey }) as typeof response;
+  } catch (err) {
+    ppError('storage', 'fetchBlobFromExtension: sendMessage threw', { blobKey, error: String(err) });
+    return null;
+  }
+
+  ppLog('storage', 'fetchBlobFromExtension ← response', {
+    blobKey,
+    hasResponse: !!response,
+    error: response?.error,
+    mimeType: response?.mimeType,
+    dataType: response?.data ? (response.data instanceof ArrayBuffer ? 'ArrayBuffer' : typeof response.data) : 'none',
+    dataBytes: response?.data instanceof ArrayBuffer ? response.data.byteLength : undefined,
+  });
 
   if (!response || response.error || !response.data || !response.mimeType) {
-    console.warn('[Pixel Perfect] fetchBlob failed:', response?.error ?? 'empty response');
+    ppWarn('storage', 'fetchBlobFromExtension: FAILED', {
+      blobKey,
+      reason: response?.error ?? 'empty response',
+      response,
+    });
     return null;
   }
 
@@ -88,10 +139,12 @@ export async function fetchBlobFromExtension(
       ? response.data
       : new Uint8Array(Object.values(response.data as unknown as Record<string, number>)).buffer;
 
+  ppLog('storage', 'fetchBlobFromExtension: OK', { blobKey, bytes: data.byteLength, mimeType: response.mimeType });
   return { data, mimeType: response.mimeType };
 }
 
-/** Delete blob via background service worker. */
 export async function deleteBlobViaExtension(blobKey: string): Promise<void> {
+  ppLog('storage', 'deleteBlobViaExtension →', { blobKey });
   await chrome.runtime.sendMessage({ type: 'DELETE_BLOB', blobKey });
+  ppLog('storage', 'deleteBlobViaExtension done', { blobKey });
 }

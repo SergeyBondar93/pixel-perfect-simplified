@@ -19,7 +19,10 @@ import {
   base64ToArrayBuffer,
   createThumbnail,
   getImageDimensions,
+  isImageFile,
+  resolveImageMimeType,
 } from '@/lib/thumbnail';
+import { ppError, ppLog, ppWarn } from '@/lib/logger';
 
 let state: PageState | null = null;
 let tabId: number | null = null;
@@ -60,22 +63,32 @@ function getActiveLayer(): Layer | undefined {
 }
 
 async function ensureTab(): Promise<number> {
-  if (tabId != null) return tabId;
+  if (tabId != null) {
+    ppLog('sidepanel', 'ensureTab: cached', { tabId });
+    return tabId;
+  }
   const tab = await getActiveTab();
+  ppLog('sidepanel', 'ensureTab: resolved', { tabId: tab?.id, url: tab?.url });
   if (!tab?.id) throw new Error('No active tab');
   tabId = tab.id;
   return tabId;
 }
 
 async function syncFromTab(): Promise<void> {
+  ppLog('sidepanel', 'syncFromTab START');
   const id = await ensureTab();
   try {
     const res = await sendToContentTab(id, { type: 'GET_STATE' }) as { state: PageState };
+    ppLog('sidepanel', 'syncFromTab: got state from content', {
+      layerCount: res?.state?.layers.length,
+      activeLayerId: res?.state?.activeLayerId,
+    });
     if (res?.state) {
       state = res.state;
       render();
     }
-  } catch {
+  } catch (err) {
+    ppWarn('sidepanel', 'syncFromTab: content unreachable', { error: String(err) });
     const tab = await getActiveTab();
     if (tab?.url) {
       const urlKey = getUrlKey(tab.url);
@@ -85,18 +98,26 @@ async function syncFromTab(): Promise<void> {
       showStatus('Reload the page to enable overlay on this tab');
     }
   }
+  ppLog('sidepanel', 'syncFromTab DONE');
 }
 
 async function sendToContent(message: Parameters<typeof sendToContentTab>[1]): Promise<void> {
   const id = await ensureTab();
+  ppLog('sidepanel', 'sendToContent →', { tabId: id, type: message.type });
   syncingFromContent = true;
   try {
     const res = await sendToContentTab(id, message) as { state?: PageState };
+    ppLog('sidepanel', 'sendToContent ← OK', {
+      type: message.type,
+      layerCount: res?.state?.layers.length,
+      activeLayerId: res?.state?.activeLayerId,
+    });
     if (res?.state) {
       state = res.state;
       render();
     }
   } catch (err) {
+    ppError('sidepanel', 'sendToContent ← FAIL', { type: message.type, error: String(err) });
     showStatus(`Cannot reach page — reload tab (${String(err)})`);
   } finally {
     syncingFromContent = false;
@@ -149,18 +170,45 @@ function render(): void {
   renderControls();
 }
 
-async function handleFiles(files: FileList): Promise<void> {
+async function handleFiles(fileList: File[]): Promise<void> {
+  // Copy to array BEFORE any await — clearing <input> invalidates live FileList
+  const files = [...fileList];
+  ppLog('sidepanel', 'handleFiles START', { count: files.length, names: files.map((f) => f.name) });
+
+  if (files.length === 0) {
+    ppWarn('sidepanel', 'handleFiles: empty file list after copy');
+    showStatus('No files selected');
+    return;
+  }
+
   const id = await ensureTab();
   const viewport = await getTabViewport(id);
+  ppLog('sidepanel', 'handleFiles viewport', viewport);
 
-  for (const file of Array.from(files)) {
-    if (!file.type.startsWith('image/')) continue;
+  for (const file of files) {
+    ppLog('sidepanel', 'handleFiles: processing file', { name: file.name, type: file.type, size: file.size });
+    if (!isImageFile(file)) {
+      ppWarn('sidepanel', 'handleFiles: skipped non-image', { name: file.name, type: file.type });
+      continue;
+    }
 
+    const mimeType = resolveImageMimeType(file);
     const blobKey = crypto.randomUUID();
+    ppLog('sidepanel', 'handleFiles: creating thumbnail', { blobKey, mimeType });
     const thumbDataUrl = await createThumbnail(file);
     const dims = await getImageDimensions(file);
+    ppLog('sidepanel', 'handleFiles: dimensions', dims);
 
-    await saveBlob(blobKey, file, file.type);
+    ppLog('sidepanel', 'handleFiles: saveBlob → IndexedDB', { blobKey, size: file.size });
+    await saveBlob(blobKey, file, mimeType);
+
+    // Verify blob saved
+    const verify = await getBlob(blobKey);
+    ppLog('sidepanel', 'handleFiles: saveBlob verify', {
+      blobKey,
+      found: !!verify,
+      verifySize: verify?.blob.size,
+    });
 
     const layer = createLayer(
       file.name,
@@ -171,9 +219,20 @@ async function handleFiles(files: FileList): Promise<void> {
       viewport.width,
       viewport.height,
     );
+    ppLog('sidepanel', 'handleFiles: layer created', {
+      id: layer.id,
+      blobKey: layer.blobKey,
+      x: layer.x,
+      y: layer.y,
+      scale: layer.scale,
+      opacity: layer.opacity,
+    });
 
+    ppLog('sidepanel', 'handleFiles: sendToContent ADD_LAYER');
     await sendToContent({ type: 'ADD_LAYER', layer });
+    ppLog('sidepanel', 'handleFiles: ADD_LAYER done for', { name: file.name });
   }
+  ppLog('sidepanel', 'handleFiles DONE');
 }
 
 async function handleExport(): Promise<void> {
@@ -250,9 +309,11 @@ async function handleImport(file: File): Promise<void> {
 
 function bindEvents(): void {
   els.fileInput.addEventListener('change', () => {
-    if (els.fileInput.files?.length) {
-      void handleFiles(els.fileInput.files);
+    const picked = els.fileInput.files;
+    if (picked?.length) {
+      const files = Array.from(picked);
       els.fileInput.value = '';
+      void handleFiles(files);
     }
   });
 
@@ -325,8 +386,10 @@ function bindEvents(): void {
     els.importInput.value = '';
   });
 
-  onMessage((message) => {
+  onMessage('sidepanel', (message) => {
+    ppLog('sidepanel', 'runtime message received', { type: message.type });
     if (message.type === 'STATE_CHANGED') {
+      ppLog('sidepanel', 'STATE_CHANGED', { layerCount: message.state.layers.length });
       state = message.state;
       render();
     }
@@ -358,4 +421,5 @@ function bindEvents(): void {
 }
 
 bindEvents();
+ppLog('sidepanel', '========== SIDE PANEL LOADED ==========');
 void syncFromTab();
