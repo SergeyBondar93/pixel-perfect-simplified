@@ -10,9 +10,16 @@
     "icons": "node scripts/generate-icons.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "fixtures:e2e": "node scripts/generate-e2e-fixtures.mjs",
+    "pretest:e2e": "npm run fixtures:e2e && npm run build",
+    "test:e2e": "playwright test",
+    "test:e2e:ui": "playwright test --ui",
+    "test:all": "npm run test && npm run test:e2e",
+    "postinstall": "playwright install chromium"
   },
   "devDependencies": {
+    "@playwright/test": "^1.51.0",
     "@vitest/coverage-v8": "^3.0.5",
     "fake-indexeddb": "^6.0.0",
     "happy-dom": "^17.1.0",

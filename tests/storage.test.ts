@@ -9,6 +9,7 @@ import {
   fetchBlobFromExtension,
 } from '@/lib/storage';
 import { createDefaultPageState } from '@/lib/types';
+import { arrayBufferToBase64 } from '@/lib/thumbnail';
 
 beforeEach(() => {
   resetChromeStorage();
@@ -45,7 +46,7 @@ describe('storage', () => {
   it('fetchBlobFromExtension returns data from background response', async () => {
     const buf = new Uint8Array([9, 8, 7]).buffer;
     vi.mocked(chrome.runtime.sendMessage).mockResolvedValueOnce({
-      data: buf,
+      dataBase64: arrayBufferToBase64(buf),
       mimeType: 'image/png',
     });
     const result = await fetchBlobFromExtension('blob-key');

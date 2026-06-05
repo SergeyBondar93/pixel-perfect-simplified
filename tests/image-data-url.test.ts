@@ -14,9 +14,8 @@ describe('image-data-url', () => {
   });
 
   it('normalizeArrayBuffer converts plain object from structured clone', () => {
-    const buf = new Uint8Array([5, 6, 7]).buffer;
-    const obj = Object.fromEntries(new Uint8Array(buf).entries());
-    const normalized = new Uint8Array(normalizeArrayBuffer(obj as unknown as Record<string, number>));
+    const obj: Record<string, number> = { 0: 5, 1: 6, 2: 7 };
+    const normalized = new Uint8Array(normalizeArrayBuffer(obj));
     expect([...normalized]).toEqual([5, 6, 7]);
   });
 });

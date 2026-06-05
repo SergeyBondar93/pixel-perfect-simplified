@@ -1,0 +1,170 @@
+import {
+  test as base,
+  expect,
+  type BrowserContext,
+  type Page,
+} from '@playwright/test';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import fs from 'node:fs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+export const EXTENSION_PATH = path.resolve(__dirname, '../../../.output/chrome-mv3');
+export const TEST_PAGE_URL = 'http://127.0.0.1:3456/test-page.html';
+export const FIXTURES_DIR = path.resolve(__dirname, '../fixtures');
+
+export type ExtensionFixtures = {
+  extensionContext: BrowserContext;
+  extensionId: string;
+  testPage: Page;
+  sidePanel: Page;
+};
+
+async function getExtensionId(context: BrowserContext): Promise<string> {
+  let sw = context.serviceWorkers()[0];
+  if (!sw) {
+    sw = await context.waitForEvent('serviceworker', { timeout: 20000 });
+  }
+  const id = sw.url().split('/')[2];
+  if (!id) throw new Error(`Cannot parse extension id from ${sw.url()}`);
+  return id;
+}
+
+async function openSidePanel(context: BrowserContext, extensionId: string, targetPage: Page): Promise<Page> {
+  const existing = context.pages().find((p) => p.url().includes('sidepanel.html'));
+  if (existing) {
+    await targetPage.bringToFront();
+    return existing;
+  }
+
+  await targetPage.bringToFront();
+
+  const panel = await context.newPage();
+  await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`, { waitUntil: 'domcontentloaded' });
+  await panel.waitForSelector('#app', { timeout: 10000 });
+  await targetPage.bringToFront();
+  return panel;
+}
+
+async function chromiumLaunchWithExtension(userDataDir: string): Promise<BrowserContext> {
+  const { chromium } = await import('@playwright/test');
+  const extPath = EXTENSION_PATH.replace(/\\/g, '/');
+  const context = await chromium.launchPersistentContext(userDataDir, {
+    channel: 'chromium',
+    headless: false,
+    ignoreDefaultArgs: ['--disable-extensions'],
+    args: [
+      `--disable-extensions-except=${extPath}`,
+      `--load-extension=${extPath}`,
+      '--no-first-run',
+      '--no-default-browser-check',
+    ],
+  });
+
+  if (context.serviceWorkers().length === 0) {
+    await context.waitForEvent('serviceworker', { timeout: 20000 });
+  }
+  return context;
+}
+
+export const test = base.extend<ExtensionFixtures>({
+  extensionContext: [
+    async ({}, use) => {
+      if (!fs.existsSync(EXTENSION_PATH)) {
+        throw new Error(`Extension not built. Run npm run build first. Missing: ${EXTENSION_PATH}`);
+      }
+
+      const userDataDir = path.join(EXTENSION_PATH, '..', '..', '.playwright-profile');
+      const context = await chromiumLaunchWithExtension(userDataDir);
+
+      await use(context);
+      await context.close();
+    },
+    { scope: 'worker' },
+  ],
+
+  extensionId: [
+    async ({ extensionContext }, use) => {
+      await use(await getExtensionId(extensionContext));
+    },
+    { scope: 'worker' },
+  ],
+
+  testPage: [
+    async ({ extensionContext }, use) => {
+      const page =
+        extensionContext.pages().find((p) => p.url().includes('test-page.html')) ??
+        (await (async () => {
+          const p =
+            extensionContext.pages().find((tab) => !tab.url().startsWith('chrome-extension://')) ??
+            (await extensionContext.newPage());
+          await p.goto(TEST_PAGE_URL, { waitUntil: 'domcontentloaded' });
+          try {
+            await waitForContentScript(p);
+          } catch {
+            await p.reload({ waitUntil: 'domcontentloaded' });
+            await waitForContentScript(p);
+          }
+          return p;
+        })());
+
+      await use(page);
+    },
+    { scope: 'worker' },
+  ],
+
+  sidePanel: [
+    async ({ extensionContext, extensionId, testPage }, use) => {
+      const panel = await openSidePanel(extensionContext, extensionId, testPage);
+      await use(panel);
+    },
+    { scope: 'worker' },
+  ],
+});
+
+export { expect };
+
+export async function waitForContentScript(page: Page): Promise<void> {
+  await expect.poll(async () => {
+    return page.evaluate(() => !!document.getElementById('pixel-perfect-root'));
+  }, { timeout: 15000, intervals: [200, 500, 1000] }).toBe(true);
+}
+
+export async function waitForOverlayCanvas(page: Page): Promise<void> {
+  await expect.poll(async () => {
+    return page.evaluate(() => {
+      const host = document.getElementById('pixel-perfect-root');
+      const canvas = host?.shadowRoot?.querySelector('canvas.pp-layer');
+      if (!canvas) return false;
+      const el = canvas as HTMLCanvasElement;
+      return el.width > 0 && el.height > 0 && getComputedStyle(el).display !== 'none';
+    });
+  }, { timeout: 20000, intervals: [300, 500, 1000] }).toBe(true);
+}
+
+export async function getOverlayCanvasSize(page: Page): Promise<{ width: number; height: number }> {
+  return page.evaluate(() => {
+    const canvas = document.getElementById('pixel-perfect-root')
+      ?.shadowRoot?.querySelector('canvas.pp-layer') as HTMLCanvasElement | null;
+    return { width: canvas?.width ?? 0, height: canvas?.height ?? 0 };
+  });
+}
+
+export async function uploadLayer(sidePanel: Page, testPage: Page, filename: string): Promise<void> {
+  await testPage.bringToFront();
+  await sidePanel.bringToFront();
+  const before = await thumbCount(sidePanel);
+  const filePath = path.join(FIXTURES_DIR, filename);
+  await sidePanel.locator('#file-input').setInputFiles(filePath);
+  await expect.poll(() => thumbCount(sidePanel), { timeout: 20000 }).toBeGreaterThan(before);
+}
+
+export async function thumbCount(sidePanel: Page): Promise<number> {
+  return sidePanel.locator('.thumb').count();
+}
+
+export async function syncSidePanel(sidePanel: Page, page: Page): Promise<void> {
+  await page.bringToFront();
+  await sidePanel.bringToFront();
+  await sidePanel.waitForTimeout(300);
+}

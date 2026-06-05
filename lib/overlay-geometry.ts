@@ -166,6 +166,7 @@ export const OVERLAY_SHADOW_CSS = `
     touch-action: none;
     image-rendering: auto;
     backface-visibility: hidden;
+    background: transparent;
   }
   .pp-layer.dragging { cursor: grabbing !important; }
 `;

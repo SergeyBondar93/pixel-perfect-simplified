@@ -3,3 +3,9 @@ node_modules/
 .wxt/
 dist/
 *.zip
+.playwright-profile/
+.playwright-debug-profile*/
+tests/e2e/report/
+tests/e2e/fixtures/e2e-export.json
+test-results/
+playwright-report/

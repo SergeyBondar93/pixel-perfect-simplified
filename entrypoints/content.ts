@@ -5,13 +5,13 @@ import { getCurrentUrlKey } from '@/lib/url-key';
 import { debounce, fetchBlobFromExtension, deleteBlobViaExtension, loadPageState, savePageState } from '@/lib/storage';
 import { onMessage } from '@/lib/messaging';
 import { ppError, ppLog, ppWarn } from '@/lib/logger';
-import { resolveOverlayImageSrc } from '@/lib/image-data-url';
 import {
   buildOverlayImageStyles,
   fitLayerToViewportWidth,
   OVERLAY_SHADOW_CSS,
   resetLayerInViewport,
 } from '@/lib/overlay-geometry';
+import { applyCssStyles, clearOverlayCanvas, loadBufferToCanvas } from '@/lib/overlay-canvas';
 import {
   addLayerToState,
   getActiveLayerFromState,
@@ -25,25 +25,14 @@ const ROOT_ID = 'pixel-perfect-root';
 let state: PageState = createDefaultPageState(getCurrentUrlKey());
 let shadowRoot: ShadowRoot | null = null;
 let overlayEl: HTMLDivElement | null = null;
-let imgEl: HTMLImageElement | null = null;
-let imageSrc = '';
-let revokeImageSrc: (() => void) | null = null;
-
-function revokeCurrentImageSrc(): void {
-  if (revokeImageSrc) {
-    revokeImageSrc();
-    revokeImageSrc = null;
-  }
-  imageSrc = '';
-}
+let canvasEl: HTMLCanvasElement | null = null;
+let imageReady = false;
 
 const persist = debounce(async () => {
-  ppLog('content', 'persist (debounced)');
   await savePageState(state);
 }, 300);
 
 async function persistNow(): Promise<void> {
-  ppLog('content', 'persistNow');
   await savePageState(state);
 }
 
@@ -51,97 +40,67 @@ function getActiveLayer(): Layer | undefined {
   return getActiveLayerFromState(state);
 }
 
-async function loadImageSrc(src: string): Promise<void> {
-  if (!imgEl) {
-    ppError('content', 'loadImageSrc: imgEl is null');
-    return;
-  }
-  imageSrc = src;
-  await new Promise<void>((resolve, reject) => {
-    imgEl!.onload = () => {
-      ppLog('content', 'img.onload', {
-        naturalWidth: imgEl!.naturalWidth,
-        naturalHeight: imgEl!.naturalHeight,
-        srcPrefix: src.slice(0, 40),
-      });
-      resolve();
-    };
-    imgEl!.onerror = () => {
-      ppError('content', 'img.onerror', { srcPrefix: src.slice(0, 40) });
-      reject(new Error('Image failed to load'));
-    };
-    imgEl!.src = src;
-  });
+function clearLayerImage(): void {
+  if (canvasEl) clearOverlayCanvas(canvasEl);
+  imageReady = false;
 }
 
 async function loadBlobForLayer(layer: Layer): Promise<void> {
   ppLog('content', 'loadBlobForLayer START', { layerId: layer.id, blobKey: layer.blobKey });
-  revokeCurrentImageSrc();
+  clearLayerImage();
+
+  if (!canvasEl) {
+    ppError('content', 'loadBlobForLayer: canvasEl is null');
+    return;
+  }
 
   const record = await fetchBlobFromExtension(layer.blobKey);
   if (!record) {
-    ppError('content', 'loadBlobForLayer: blob not found in IndexedDB', { blobKey: layer.blobKey });
-    imgEl?.removeAttribute('src');
+    ppError('content', 'loadBlobForLayer: blob not found', { blobKey: layer.blobKey });
     return;
   }
 
   try {
-    const { src, revoke, method } = resolveOverlayImageSrc(record.data, record.mimeType);
-    ppLog('content', 'loadBlobForLayer: full-res source', {
+    ppLog('content', 'loadBlobForLayer: createImageBitmap → canvas', {
       bytes: record.data.byteLength,
-      method,
       mimeType: record.mimeType,
     });
-    revokeImageSrc = revoke;
-    await loadImageSrc(src);
+    const loaded = await loadBufferToCanvas(canvasEl, record.data, record.mimeType);
+    imageReady = true;
 
-    // Sync stored dimensions with actual loaded image (fixes legacy layers)
-    if (imgEl && (imgEl.naturalWidth !== layer.naturalWidth || imgEl.naturalHeight !== layer.naturalHeight)) {
-      ppLog('content', 'loadBlobForLayer: syncing natural dimensions', {
+    if (loaded.width !== layer.naturalWidth || loaded.height !== layer.naturalHeight) {
+      ppLog('content', 'loadBlobForLayer: sync dimensions', {
         stored: `${layer.naturalWidth}x${layer.naturalHeight}`,
-        actual: `${imgEl.naturalWidth}x${imgEl.naturalHeight}`,
+        actual: `${loaded.width}x${loaded.height}`,
       });
       const idx = state.layers.findIndex((l) => l.id === layer.id);
       if (idx !== -1) {
         state.layers[idx] = {
           ...state.layers[idx]!,
-          naturalWidth: imgEl.naturalWidth,
-          naturalHeight: imgEl.naturalHeight,
+          naturalWidth: loaded.width,
+          naturalHeight: loaded.height,
         };
       }
     }
-    ppLog('content', 'loadBlobForLayer DONE');
+    ppLog('content', 'loadBlobForLayer DONE', loaded);
   } catch (err) {
     ppError('content', 'loadBlobForLayer failed', { error: String(err) });
-    imgEl?.removeAttribute('src');
-    revokeCurrentImageSrc();
+    clearLayerImage();
   }
 }
 
 function applyLayerStyles(layer: Layer): void {
-  if (!imgEl || !overlayEl) {
-    ppWarn('content', 'applyLayerStyles: missing DOM', { hasImg: !!imgEl, hasOverlay: !!overlayEl });
-    return;
-  }
+  if (!canvasEl || !overlayEl) return;
   const styles = buildOverlayImageStyles(layer, state.overlayVisible, state.clickThrough);
-  Object.assign(imgEl.style, styles);
-  ppLog('content', 'applyLayerStyles', { ...styles, hasSrc: !!imageSrc });
+  applyCssStyles(canvasEl, styles);
 }
 
 function renderOverlay(): void {
-  ppLog('content', 'renderOverlay', {
-    hasOverlayEl: !!overlayEl,
-    hasImgEl: !!imgEl,
-    layerCount: state.layers.length,
-    activeLayerId: state.activeLayerId,
-    overlayVisible: state.overlayVisible,
-    imageSrc: imageSrc.slice(0, 30),
-  });
   if (!overlayEl) return;
 
   const layer = getActiveLayer();
-  if (!layer || !state.overlayVisible || !imageSrc) {
-    if (imgEl) imgEl.style.display = 'none';
+  if (!layer || !state.overlayVisible || !imageReady) {
+    if (canvasEl) canvasEl.style.display = 'none';
     overlayEl.style.display = state.overlayVisible ? 'block' : 'none';
     return;
   }
@@ -157,8 +116,7 @@ async function setState(next: PageState, reloadBlob = true): Promise<void> {
   if (layer && (reloadBlob || prevActive !== state.activeLayerId)) {
     await loadBlobForLayer(layer);
   } else if (!layer) {
-    imgEl?.removeAttribute('src');
-    revokeCurrentImageSrc();
+    clearLayerImage();
   }
   renderOverlay();
   await persist();
@@ -167,39 +125,29 @@ async function setState(next: PageState, reloadBlob = true): Promise<void> {
 
 async function initState(): Promise<void> {
   const urlKey = getCurrentUrlKey();
-  ppLog('content', 'initState START', { urlKey });
   const saved = await loadPageState(urlKey);
   state = saved ?? createDefaultPageState(urlKey);
   state.urlKey = urlKey;
   const layer = getActiveLayer();
   if (layer) await loadBlobForLayer(layer);
-  else {
-    imgEl?.removeAttribute('src');
-    imageSrc = '';
-  }
+  else clearLayerImage();
   renderOverlay();
 }
 
 function mountOverlayHost(): HTMLElement {
   const existing = document.getElementById(ROOT_ID);
   if (existing) return existing;
-
   const host = document.createElement('div');
   host.id = ROOT_ID;
-  // Append to body — more reliable on complex pages (Google, etc.)
   (document.body ?? document.documentElement).appendChild(host);
   return host;
 }
 
 function createOverlay(): void {
-  if (shadowRoot) {
-    ppWarn('content', 'createOverlay: already initialized');
-    return;
-  }
+  if (shadowRoot) return;
 
   ppLog('content', 'createOverlay START', { url: location.href });
   const host = mountOverlayHost();
-
   shadowRoot = host.attachShadow({ mode: 'open' });
 
   const style = document.createElement('style');
@@ -210,19 +158,17 @@ function createOverlay(): void {
   overlayEl.className = 'pp-overlay';
   shadowRoot.appendChild(overlayEl);
 
-  imgEl = document.createElement('img');
-  imgEl.className = 'pp-layer';
-  imgEl.alt = 'Pixel Perfect overlay';
-  imgEl.draggable = false;
-  overlayEl.appendChild(imgEl);
+  canvasEl = document.createElement('canvas');
+  canvasEl.className = 'pp-layer';
+  overlayEl.appendChild(canvasEl);
 
   setupDrag();
   setupKeyboard();
-  ppLog('content', 'createOverlay DONE');
+  ppLog('content', 'createOverlay DONE (canvas mode)');
 }
 
 function setupDrag(): void {
-  if (!imgEl) return;
+  if (!canvasEl) return;
   let dragging = false;
   let startX = 0;
   let startY = 0;
@@ -230,7 +176,7 @@ function setupDrag(): void {
   let layerStartY = 0;
   let activeId: string | null = null;
 
-  imgEl.addEventListener('pointerdown', (e) => {
+  canvasEl.addEventListener('pointerdown', (e) => {
     const layer = getActiveLayer();
     if (!layer || layer.locked || state.clickThrough || !state.overlayVisible) return;
     dragging = true;
@@ -239,12 +185,12 @@ function setupDrag(): void {
     startY = e.clientY;
     layerStartX = layer.x;
     layerStartY = layer.y;
-    imgEl!.classList.add('dragging');
-    imgEl!.setPointerCapture(e.pointerId);
+    canvasEl!.classList.add('dragging');
+    canvasEl!.setPointerCapture(e.pointerId);
     e.preventDefault();
   });
 
-  imgEl.addEventListener('pointermove', (e) => {
+  canvasEl.addEventListener('pointermove', (e) => {
     if (!dragging || !activeId) return;
     const layer = state.layers.find((l) => l.id === activeId);
     if (!layer) return;
@@ -256,8 +202,8 @@ function setupDrag(): void {
   const endDrag = (e: PointerEvent) => {
     if (!dragging || !activeId) return;
     dragging = false;
-    imgEl!.classList.remove('dragging');
-    imgEl!.releasePointerCapture(e.pointerId);
+    canvasEl!.classList.remove('dragging');
+    canvasEl!.releasePointerCapture(e.pointerId);
     const layer = state.layers.find((l) => l.id === activeId);
     if (layer) {
       void persist();
@@ -271,8 +217,8 @@ function setupDrag(): void {
     activeId = null;
   };
 
-  imgEl.addEventListener('pointerup', endDrag);
-  imgEl.addEventListener('pointercancel', endDrag);
+  canvasEl.addEventListener('pointerup', endDrag);
+  canvasEl.addEventListener('pointercancel', endDrag);
 }
 
 function setupKeyboard(): void {
@@ -364,7 +310,7 @@ export default defineContentScript({
           return (async () => {
             const layer = getActiveLayer();
             if (layer) await loadBlobForLayer(layer);
-            else { imgEl?.removeAttribute('src'); revokeCurrentImageSrc(); }
+            else clearLayerImage();
             renderOverlay();
             await persistNow();
             return { state };
@@ -387,7 +333,7 @@ export default defineContentScript({
             state = removeLayerFromState(state, message.layerId);
             const active = getActiveLayer();
             if (active) await loadBlobForLayer(active);
-            else { imgEl?.removeAttribute('src'); revokeCurrentImageSrc(); }
+            else clearLayerImage();
             renderOverlay();
             await persistNow();
             return { state };

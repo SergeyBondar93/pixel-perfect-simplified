@@ -2,6 +2,7 @@ import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { Layer, PageState } from './types';
 import { ppError, ppLog, ppWarn } from './logger';
 import { normalizeArrayBuffer } from './image-data-url';
+import { base64ToArrayBuffer } from './thumbnail';
 
 interface PixelPerfectDB extends DBSchema {
   blobs: {
@@ -109,7 +110,7 @@ export async function fetchBlobFromExtension(
   blobKey: string,
 ): Promise<{ data: ArrayBuffer; mimeType: string } | null> {
   ppLog('storage', 'fetchBlobFromExtension → REQUEST_BLOB', { blobKey });
-  let response: { data?: ArrayBuffer; mimeType?: string; error?: string } | undefined;
+  let response: { data?: ArrayBuffer; dataBase64?: string; mimeType?: string; error?: string } | undefined;
   try {
     response = await chrome.runtime.sendMessage({ type: 'REQUEST_BLOB', blobKey }) as typeof response;
   } catch (err) {
@@ -122,11 +123,19 @@ export async function fetchBlobFromExtension(
     hasResponse: !!response,
     error: response?.error,
     mimeType: response?.mimeType,
-    dataType: response?.data ? (response.data instanceof ArrayBuffer ? 'ArrayBuffer' : typeof response.data) : 'none',
-    dataBytes: response?.data instanceof ArrayBuffer ? response.data.byteLength : undefined,
+    dataType: response?.dataBase64
+      ? 'base64'
+      : response?.data
+        ? (response.data instanceof ArrayBuffer ? 'ArrayBuffer' : typeof response.data)
+        : 'none',
+    dataBytes: response?.dataBase64
+      ? response.dataBase64.length
+      : response?.data instanceof ArrayBuffer
+        ? response.data.byteLength
+        : undefined,
   });
 
-  if (!response || response.error || !response.data || !response.mimeType) {
+  if (!response || response.error || !response.mimeType) {
     ppWarn('storage', 'fetchBlobFromExtension: FAILED', {
       blobKey,
       reason: response?.error ?? 'empty response',
@@ -135,7 +144,16 @@ export async function fetchBlobFromExtension(
     return null;
   }
 
-  const data = normalizeArrayBuffer(response.data as ArrayBuffer | Record<string, number>);
+  const data = response.dataBase64
+    ? base64ToArrayBuffer(response.dataBase64)
+    : response.data
+      ? normalizeArrayBuffer(response.data as ArrayBuffer | Record<string, number>)
+      : null;
+
+  if (!data || data.byteLength === 0) {
+    ppWarn('storage', 'fetchBlobFromExtension: empty blob data', { blobKey });
+    return null;
+  }
 
   ppLog('storage', 'fetchBlobFromExtension: OK', { blobKey, bytes: data.byteLength, mimeType: response.mimeType });
   return { data, mimeType: response.mimeType };

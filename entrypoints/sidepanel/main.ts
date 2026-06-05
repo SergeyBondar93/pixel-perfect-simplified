@@ -62,13 +62,44 @@ function getActiveLayer(): Layer | undefined {
   return state.layers.find((l) => l.id === state!.activeLayerId);
 }
 
+async function resolvePageTab(): Promise<chrome.tabs.Tab | undefined> {
+  const tabs = await chrome.tabs.query({});
+
+  if (state?.urlKey) {
+    const byUrlKey = tabs.find((t) => t.url === state!.urlKey);
+    if (byUrlKey?.id) return byUrlKey;
+  }
+
+  return tabs.find(
+    (t) =>
+      t.id != null &&
+      t.url &&
+      !t.url.startsWith('chrome-extension://') &&
+      !t.url.startsWith('chrome://'),
+  );
+}
+
 async function ensureTab(): Promise<number> {
   if (tabId != null) {
-    ppLog('sidepanel', 'ensureTab: cached', { tabId });
-    return tabId;
+    try {
+      const cached = await chrome.tabs.get(tabId);
+      if (
+        cached.url &&
+        !cached.url.startsWith('chrome-extension://') &&
+        !cached.url.startsWith('chrome://')
+      ) {
+        ppLog('sidepanel', 'ensureTab: cached', { tabId });
+        return tabId;
+      }
+    } catch {
+      // tab closed
+    }
+    tabId = null;
   }
-  const tab = await getActiveTab();
+
+  const tab = await resolvePageTab();
   ppLog('sidepanel', 'ensureTab: resolved', { tabId: tab?.id, url: tab?.url });
+
   if (!tab?.id) throw new Error('No active tab');
   tabId = tab.id;
   return tabId;

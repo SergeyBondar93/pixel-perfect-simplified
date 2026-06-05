@@ -1,6 +1,7 @@
 import { deleteBlob, getBlob } from '@/lib/storage';
 import { onMessage } from '@/lib/messaging';
 import type { MessageType } from '@/lib/types';
+import { arrayBufferToBase64 } from '@/lib/thumbnail';
 import { ppError, ppLog } from '@/lib/logger';
 
 export default defineBackground(() => {
@@ -63,7 +64,7 @@ export default defineBackground(() => {
             bytes: data.byteLength,
             mimeType: record.mimeType,
           });
-          return { data, mimeType: record.mimeType };
+          return { dataBase64: arrayBufferToBase64(data), mimeType: record.mimeType };
         })();
       }
       case 'DELETE_BLOB':

@@ -56,6 +56,12 @@ describe('overlay-geometry', () => {
     expect(styles.transformOrigin).toBe('top left');
   });
 
+  it('buildOverlayImageStyles respects visibility flags', () => {
+    expect(buildOverlayImageStyles(makeLayer(), false, false).display).toBe('none');
+    expect(buildOverlayImageStyles(makeLayer(), true, true).pointerEvents).toBe('none');
+    expect(buildOverlayImageStyles(makeLayer({ locked: true }), true, false).cursor).toBe('default');
+  });
+
   it('fitLayerToViewportWidth scales to viewport width', () => {
     const patch = fitLayerToViewportWidth(makeLayer(), 1200, 900);
     expect(patch.scale).toBe(3);
