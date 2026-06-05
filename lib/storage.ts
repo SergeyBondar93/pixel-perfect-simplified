@@ -1,6 +1,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { Layer, PageState } from './types';
 import { ppError, ppLog, ppWarn } from './logger';
+import { normalizeArrayBuffer } from './image-data-url';
 
 interface PixelPerfectDB extends DBSchema {
   blobs: {
@@ -134,10 +135,7 @@ export async function fetchBlobFromExtension(
     return null;
   }
 
-  const data =
-    response.data instanceof ArrayBuffer
-      ? response.data
-      : new Uint8Array(Object.values(response.data as unknown as Record<string, number>)).buffer;
+  const data = normalizeArrayBuffer(response.data as ArrayBuffer | Record<string, number>);
 
   ppLog('storage', 'fetchBlobFromExtension: OK', { blobKey, bytes: data.byteLength, mimeType: response.mimeType });
   return { data, mimeType: response.mimeType };

@@ -7,10 +7,17 @@
     "dev": "wxt",
     "build": "wxt build",
     "zip": "wxt zip",
-    "icons": "node scripts/generate-icons.mjs"
+    "icons": "node scripts/generate-icons.mjs",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage"
   },
   "devDependencies": {
+    "@vitest/coverage-v8": "^3.0.5",
+    "fake-indexeddb": "^6.0.0",
+    "happy-dom": "^17.1.0",
     "typescript": "^5.7.3",
+    "vitest": "^3.0.5",
     "wxt": "^0.19.25"
   },
   "dependencies": {

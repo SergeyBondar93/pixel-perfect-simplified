@@ -1,3 +1,5 @@
+import { clampLayerToViewport, centerLayer } from './overlay-geometry';
+
 export interface Layer {
   id: string;
   name: string;
@@ -51,6 +53,12 @@ export function createLayer(
   const scale = DEFAULT_SCALE;
   const w = naturalWidth * scale;
   const h = naturalHeight * scale;
+  const raw = centerLayer(naturalWidth, naturalHeight, scale, viewportWidth, viewportHeight);
+  const { x, y } = clampLayerToViewport(
+    { x: raw.x, y: raw.y, width: w, height: h },
+    viewportWidth,
+    viewportHeight,
+  );
   return {
     id: crypto.randomUUID(),
     name,
@@ -58,8 +66,8 @@ export function createLayer(
     thumbDataUrl,
     opacity: DEFAULT_OPACITY,
     scale,
-    x: (viewportWidth - w) / 2,
-    y: (viewportHeight - h) / 2,
+    x,
+    y,
     visible: true,
     locked: false,
     naturalWidth,
