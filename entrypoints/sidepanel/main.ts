@@ -6,7 +6,7 @@ import {
   getActiveTab,
   getTabViewport,
   onMessage,
-  sendToTab,
+  sendToContentTab,
 } from '@/lib/messaging';
 import {
   getBlob,
@@ -70,7 +70,7 @@ async function ensureTab(): Promise<number> {
 async function syncFromTab(): Promise<void> {
   const id = await ensureTab();
   try {
-    const res = await sendToTab(id, { type: 'GET_STATE' }) as { state: PageState };
+    const res = await sendToContentTab(id, { type: 'GET_STATE' }) as { state: PageState };
     if (res?.state) {
       state = res.state;
       render();
@@ -87,17 +87,17 @@ async function syncFromTab(): Promise<void> {
   }
 }
 
-async function sendToContent(message: Parameters<typeof sendToTab>[1]): Promise<void> {
+async function sendToContent(message: Parameters<typeof sendToContentTab>[1]): Promise<void> {
   const id = await ensureTab();
   syncingFromContent = true;
   try {
-    const res = await sendToTab(id, message) as { state?: PageState };
+    const res = await sendToContentTab(id, message) as { state?: PageState };
     if (res?.state) {
       state = res.state;
       render();
     }
-  } catch {
-    showStatus('Cannot reach page — reload tab');
+  } catch (err) {
+    showStatus(`Cannot reach page — reload tab (${String(err)})`);
   } finally {
     syncingFromContent = false;
   }

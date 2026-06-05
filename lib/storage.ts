@@ -70,26 +70,28 @@ export function debounce<T extends (...args: Parameters<T>) => void>(
   };
 }
 
-export async function getStorageSizeEstimate(): Promise<number> {
-  if (navigator.storage?.estimate) {
-    const est = await navigator.storage.estimate();
-    return est.usage ?? 0;
-  }
-  return 0;
-}
-
-/** Request blob from extension context (background) — for content scripts. */
+/** Request blob from background service worker (extension IndexedDB). */
 export async function fetchBlobFromExtension(
   blobKey: string,
 ): Promise<{ data: ArrayBuffer; mimeType: string } | null> {
   const response = await chrome.runtime.sendMessage({ type: 'REQUEST_BLOB', blobKey }) as
-    | { data: ArrayBuffer; mimeType: string; error?: string }
+    | { data?: ArrayBuffer; mimeType?: string; error?: string }
     | undefined;
-  if (!response || response.error || !response.data) return null;
-  return { data: response.data, mimeType: response.mimeType };
+
+  if (!response || response.error || !response.data || !response.mimeType) {
+    console.warn('[Pixel Perfect] fetchBlob failed:', response?.error ?? 'empty response');
+    return null;
+  }
+
+  const data =
+    response.data instanceof ArrayBuffer
+      ? response.data
+      : new Uint8Array(Object.values(response.data as unknown as Record<string, number>)).buffer;
+
+  return { data, mimeType: response.mimeType };
 }
 
-/** Delete blob via extension context — for content scripts. */
+/** Delete blob via background service worker. */
 export async function deleteBlobViaExtension(blobKey: string): Promise<void> {
   await chrome.runtime.sendMessage({ type: 'DELETE_BLOB', blobKey });
 }

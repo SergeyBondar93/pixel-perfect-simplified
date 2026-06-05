@@ -1,4 +1,4 @@
-import { deleteBlob, getBlob, saveBlob } from '@/lib/storage';
+import { deleteBlob, getBlob } from '@/lib/storage';
 import { onMessage } from '@/lib/messaging';
 import type { MessageType } from '@/lib/types';
 
@@ -36,17 +36,18 @@ export default defineBackground(() => {
     }
   });
 
-  onMessage(async (message: MessageType) => {
+  onMessage((message: MessageType) => {
     switch (message.type) {
       case 'REQUEST_BLOB': {
-        const record = await getBlob(message.blobKey);
-        if (!record) return { error: 'not found' };
-        const data = await record.blob.arrayBuffer();
-        return { data, mimeType: record.mimeType };
+        return (async () => {
+          const record = await getBlob(message.blobKey);
+          if (!record) return { error: 'not found' };
+          const data = await record.blob.arrayBuffer();
+          return { data, mimeType: record.mimeType };
+        })();
       }
       case 'DELETE_BLOB':
-        await deleteBlob(message.blobKey);
-        return { ok: true };
+        return deleteBlob(message.blobKey).then(() => ({ ok: true }));
       default:
         return undefined;
     }

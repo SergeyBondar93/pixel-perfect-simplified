@@ -8,7 +8,7 @@ export default defineConfig({
   manifest: {
     name: 'Pixel Perfect',
     description: 'Overlay design mockups on any webpage for pixel-perfect comparison',
-    permissions: ['storage', 'activeTab', 'sidePanel', 'tabs'],
+    permissions: ['storage', 'activeTab', 'sidePanel', 'tabs', 'scripting'],
     host_permissions: ['<all_urls>'],
     side_panel: {
       default_path: 'sidepanel.html',

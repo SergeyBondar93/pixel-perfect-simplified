@@ -7,6 +7,15 @@ import { onMessage } from '@/lib/messaging';
 
 const ROOT_ID = 'pixel-perfect-root';
 
+/** Messages handled only by background / side panel — content must ignore these. */
+const IGNORED_RUNTIME_MESSAGES = new Set([
+  'REQUEST_BLOB',
+  'DELETE_BLOB',
+  'BLOB_DATA',
+  'STATE_CHANGED',
+  'LAYER_MOVED',
+]);
+
 let state: PageState = createDefaultPageState(getCurrentUrlKey());
 let shadowRoot: ShadowRoot | null = null;
 let overlayEl: HTMLDivElement | null = null;
@@ -16,6 +25,10 @@ let blobUrl: string | null = null;
 const persist = debounce(async () => {
   await savePageState(state);
 }, 300);
+
+async function persistNow(): Promise<void> {
+  await savePageState(state);
+}
 
 function getActiveLayer(): Layer | undefined {
   if (!state.activeLayerId) return undefined;
@@ -33,12 +46,17 @@ async function loadBlobForLayer(layer: Layer): Promise<void> {
   revokeBlobUrl();
   const record = await fetchBlobFromExtension(layer.blobKey);
   if (!record) {
+    console.warn('[Pixel Perfect] blob not found:', layer.blobKey);
     imgEl?.removeAttribute('src');
     return;
   }
   blobUrl = URL.createObjectURL(new Blob([record.data], { type: record.mimeType }));
   if (imgEl) {
-    imgEl.src = blobUrl;
+    await new Promise<void>((resolve, reject) => {
+      imgEl!.onload = () => resolve();
+      imgEl!.onerror = () => reject(new Error('Image failed to load'));
+      imgEl!.src = blobUrl!;
+    });
   }
 }
 
@@ -289,80 +307,84 @@ export default defineContentScript({
     void initState();
     setupSpaNavigation();
 
-    onMessage(async (message: MessageType) => {
+    onMessage((message: MessageType) => {
+      if (IGNORED_RUNTIME_MESSAGES.has(message.type)) {
+        return undefined;
+      }
+
       switch (message.type) {
         case 'GET_STATE':
           return { state };
 
         case 'SET_STATE':
-          await setState(message.state);
-          return { state };
+          return setState(message.state).then(() => ({ state }));
 
         case 'UPDATE_LAYER':
           patchLayer(message.layerId, message.patch);
           if (message.layerId === state.activeLayerId) renderOverlay();
-          await persist();
-          chrome.runtime.sendMessage({ type: 'STATE_CHANGED', state }).catch(() => {});
-          return { state };
+          return persistNow().then(() => {
+            chrome.runtime.sendMessage({ type: 'STATE_CHANGED', state }).catch(() => {});
+            return { state };
+          });
 
         case 'SET_ACTIVE_LAYER':
           state.activeLayerId = message.layerId;
-          {
+          return (async () => {
             const layer = getActiveLayer();
             if (layer) await loadBlobForLayer(layer);
             else revokeBlobUrl();
-          }
-          renderOverlay();
-          await persist();
-          return { state };
+            renderOverlay();
+            await persistNow();
+            return { state };
+          })();
 
-        case 'ADD_LAYER': {
-          state.layers.push(message.layer);
-          state.activeLayerId = message.layer.id;
-          await loadBlobForLayer(message.layer);
-          renderOverlay();
-          await persist();
-          return { state };
-        }
+        case 'ADD_LAYER':
+          return (async () => {
+            state.layers.push(message.layer);
+            state.activeLayerId = message.layer.id;
+            state.urlKey = getCurrentUrlKey();
+            await loadBlobForLayer(message.layer);
+            renderOverlay();
+            await persistNow();
+            chrome.runtime.sendMessage({ type: 'STATE_CHANGED', state }).catch(() => {});
+            return { state };
+          })();
 
-        case 'REMOVE_LAYER': {
-          const layer = state.layers.find((l) => l.id === message.layerId);
-          if (layer) await deleteBlobViaExtension(layer.blobKey);
-          state.layers = state.layers.filter((l) => l.id !== message.layerId);
-          if (state.activeLayerId === message.layerId) {
-            state.activeLayerId = state.layers[0]?.id ?? null;
-            const active = getActiveLayer();
-            if (active) await loadBlobForLayer(active);
-            else revokeBlobUrl();
-          }
-          renderOverlay();
-          await persist();
-          return { state };
-        }
+        case 'REMOVE_LAYER':
+          return (async () => {
+            const layer = state.layers.find((l) => l.id === message.layerId);
+            if (layer) await deleteBlobViaExtension(layer.blobKey);
+            state.layers = state.layers.filter((l) => l.id !== message.layerId);
+            if (state.activeLayerId === message.layerId) {
+              state.activeLayerId = state.layers[0]?.id ?? null;
+              const active = getActiveLayer();
+              if (active) await loadBlobForLayer(active);
+              else revokeBlobUrl();
+            }
+            renderOverlay();
+            await persistNow();
+            return { state };
+          })();
 
         case 'TOGGLE_OVERLAY':
           state.overlayVisible = message.visible;
           renderOverlay();
-          await persist();
-          return { state };
+          return persistNow().then(() => ({ state }));
 
         case 'TOGGLE_CLICK_THROUGH':
           state.clickThrough = message.enabled;
           renderOverlay();
-          await persist();
-          return { state };
+          return persistNow().then(() => ({ state }));
 
         case 'FIT_WIDTH':
           fitLayerToWidth(message.layerId);
           renderOverlay();
-          await persist();
-          return { state };
+          return persistNow().then(() => ({ state }));
 
         case 'RESET_POSITION':
           resetLayerPosition(message.layerId);
           renderOverlay();
-          await persist();
-          return { state };
+          return persistNow().then(() => ({ state }));
 
         case 'NUDGE': {
           const l = state.layers.find((x) => x.id === message.layerId);
@@ -370,8 +392,7 @@ export default defineContentScript({
             patchLayer(message.layerId, { x: l.x + message.dx, y: l.y + message.dy });
           }
           renderOverlay();
-          await persist();
-          return { state };
+          return persistNow().then(() => ({ state }));
         }
 
         case 'GET_VIEWPORT':
@@ -379,7 +400,7 @@ export default defineContentScript({
 
         case 'URL_CHANGED':
           if (message.urlKey !== state.urlKey) {
-            await initState();
+            return initState().then(() => ({ state }));
           }
           return { state };
 
