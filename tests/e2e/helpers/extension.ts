@@ -11,6 +11,8 @@ import fs from 'node:fs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const EXTENSION_PATH = path.resolve(__dirname, '../../../.output/chrome-mv3');
 export const TEST_PAGE_URL = 'http://127.0.0.1:3456/test-page.html';
+export const TEST_PAGE_B_PATH = '/test-page-b.html';
+export const TEST_PAGE_B_URL = `http://127.0.0.1:3456${TEST_PAGE_B_PATH}`;
 export const FIXTURES_DIR = path.resolve(__dirname, '../fixtures');
 
 export type ExtensionFixtures = {
@@ -167,4 +169,52 @@ export async function syncSidePanel(sidePanel: Page, page: Page): Promise<void> 
   await page.bringToFront();
   await sidePanel.bringToFront();
   await sidePanel.waitForTimeout(300);
+}
+
+export function overlayCanvas(page: Page) {
+  return page.locator('#pixel-perfect-root >> canvas.pp-layer');
+}
+
+export async function getOverlayPosition(page: Page): Promise<{ left: number; top: number }> {
+  return page.evaluate(() => {
+    const canvas = document.getElementById('pixel-perfect-root')
+      ?.shadowRoot?.querySelector('canvas.pp-layer') as HTMLCanvasElement | null;
+    return {
+      left: parseInt(canvas?.style.left ?? '0', 10),
+      top: parseInt(canvas?.style.top ?? '0', 10),
+    };
+  });
+}
+
+export async function dragOverlay(page: Page, deltaX: number, deltaY: number): Promise<void> {
+  const canvas = overlayCanvas(page);
+  await expect(canvas).toBeVisible({ timeout: 10000 });
+  const box = await canvas.boundingBox();
+  if (!box) throw new Error('Canvas bounding box not found');
+  const startX = box.x + Math.min(box.width / 2, 50);
+  const startY = box.y + Math.min(box.height / 2, 50);
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  await page.mouse.move(startX + deltaX, startY + deltaY, { steps: 12 });
+  await page.mouse.up();
+}
+
+export async function uploadMultipleLayers(
+  sidePanel: Page,
+  testPage: Page,
+  filenames: string[],
+): Promise<void> {
+  await testPage.bringToFront();
+  await sidePanel.bringToFront();
+  const before = await thumbCount(sidePanel);
+  const paths = filenames.map((f) => path.join(FIXTURES_DIR, f));
+  await sidePanel.locator('#file-input').setInputFiles(paths);
+  await expect.poll(() => thumbCount(sidePanel), { timeout: 25000 }).toBe(before + filenames.length);
+}
+
+export async function navigateSpa(page: Page, pathname: string): Promise<void> {
+  await page.evaluate((path) => {
+    history.pushState({}, '', path);
+  }, pathname);
+  await page.waitForTimeout(400);
 }

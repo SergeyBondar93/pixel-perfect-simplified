@@ -7,5 +7,8 @@ dist/
 .playwright-debug-profile*/
 tests/e2e/report/
 tests/e2e/fixtures/e2e-export.json
+tests/e2e/fixtures/e2e-export-verify.json
+tests/e2e/fixtures/not-an-image.txt
+tests/e2e/fixtures/invalid-import.json
 test-results/
 playwright-report/

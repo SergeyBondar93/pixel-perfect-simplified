@@ -303,7 +303,13 @@ async function handleExport(): Promise<void> {
 
 async function handleImport(file: File): Promise<void> {
   const text = await file.text();
-  const payload = JSON.parse(text) as ExportPayload;
+  let payload: ExportPayload;
+  try {
+    payload = JSON.parse(text) as ExportPayload;
+  } catch {
+    showStatus('Invalid import file');
+    return;
+  }
   if (payload.version !== 1 || !Array.isArray(payload.layers)) {
     showStatus('Invalid import file');
     return;

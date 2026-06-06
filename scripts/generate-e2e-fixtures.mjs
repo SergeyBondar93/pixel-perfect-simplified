@@ -61,6 +61,27 @@ writeFileSync(
   join(outDir, 'mockup-blue.png'),
   createPng(400, 300, (x, y, w) => [60, 100, x < w / 2 ? 220 : 180]),
 );
+writeFileSync(join(outDir, 'not-an-image.txt'), 'not an image');
+writeFileSync(join(outDir, 'invalid-import.json'), '{ not valid json');
+writeFileSync(join(outDir, 'test-page-b.html'), `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Pixel Perfect E2E — Page B</title>
+  <style>
+    body { margin: 0; font-family: system-ui, sans-serif; background: #e8e8ff; }
+    main { padding: 40px; }
+    h1 { color: #222; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Test Page B</h1>
+    <p id="marker">e2e-page-b</p>
+  </main>
+</body>
+</html>
+`);
 writeFileSync(join(outDir, 'test-page.html'), `<!DOCTYPE html>
 <html lang="en">
 <head>
