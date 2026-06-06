@@ -24,6 +24,7 @@ import {
 } from '@/lib/thumbnail';
 import { ppError, ppLog, ppWarn } from '@/lib/logger';
 import { patchLayerInState } from '@/lib/content-state';
+import { preparePastedImageFiles, shouldHandleSidePanelPaste } from '@/lib/clipboard-image';
 import { resolveThumbnailClick } from '@/lib/thumbnail-click';
 
 let state: PageState | null = null;
@@ -455,6 +456,14 @@ function bindEvents(): void {
     const file = els.importInput.files?.[0];
     if (file) void handleImport(file);
     els.importInput.value = '';
+  });
+
+  document.addEventListener('paste', (event) => {
+    if (!shouldHandleSidePanelPaste(event.clipboardData)) return;
+    const files = preparePastedImageFiles(event.clipboardData);
+    event.preventDefault();
+    ppLog('sidepanel', 'paste: image from clipboard', { count: files.length, names: files.map((f) => f.name) });
+    void handleFiles(files);
   });
 
   onMessage('sidepanel', (message) => {

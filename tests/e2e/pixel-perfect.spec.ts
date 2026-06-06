@@ -7,6 +7,7 @@ import {
   waitForOverlayCanvasHidden,
   getOverlayCanvasSize,
   uploadLayer,
+  pasteImageLayer,
   uploadMultipleLayers,
   thumbCount,
   syncSidePanel,
@@ -46,6 +47,18 @@ test.describe('Pixel Perfect E2E', () => {
     await testPage.bringToFront();
     await waitForOverlayCanvas(testPage);
 
+    const size = await getOverlayCanvasSize(testPage);
+    expect(size.width).toBe(400);
+    expect(size.height).toBe(300);
+  });
+
+  test('paste image from clipboard adds layer when side panel is focused', async ({ testPage, sidePanel }) => {
+    const before = await thumbCount(sidePanel);
+    await pasteImageLayer(sidePanel, testPage, 'mockup-red.png');
+    expect(await thumbCount(sidePanel)).toBeGreaterThan(before);
+
+    await testPage.bringToFront();
+    await waitForOverlayCanvas(testPage);
     const size = await getOverlayCanvasSize(testPage);
     expect(size.width).toBe(400);
     expect(size.height).toBe(300);

@@ -170,6 +170,34 @@ export async function uploadLayer(sidePanel: Page, testPage: Page, filename: str
   await expect.poll(() => thumbCount(sidePanel), { timeout: 20000 }).toBeGreaterThan(before);
 }
 
+export async function pasteImageLayer(
+  sidePanel: Page,
+  testPage: Page,
+  filename: string,
+): Promise<void> {
+  await testPage.bringToFront();
+  await sidePanel.bringToFront();
+  await sidePanel.locator('#app').click();
+
+  const before = await thumbCount(sidePanel);
+  const filePath = path.join(FIXTURES_DIR, filename);
+  const bytes = fs.readFileSync(filePath);
+
+  await sidePanel.evaluate(async (payload) => {
+    const file = new File([Uint8Array.from(payload.bytes)], payload.name, { type: 'image/png' });
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    const event = new ClipboardEvent('paste', {
+      clipboardData: dt,
+      bubbles: true,
+      cancelable: true,
+    });
+    document.dispatchEvent(event);
+  }, { bytes: [...bytes], name: filename });
+
+  await expect.poll(() => thumbCount(sidePanel), { timeout: 20000 }).toBeGreaterThan(before);
+}
+
 export async function thumbCount(sidePanel: Page): Promise<number> {
   return sidePanel.locator('.thumb').count();
 }
