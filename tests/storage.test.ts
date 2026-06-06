@@ -3,6 +3,7 @@ import { resetChromeStorage } from './setup';
 import {
   saveBlob,
   getBlob,
+  getBlobBuffer,
   deleteBlob,
   loadPageState,
   savePageState,
@@ -27,6 +28,15 @@ describe('storage', () => {
 
   it('getBlob returns undefined for missing key', async () => {
     expect(await getBlob('missing')).toBeUndefined();
+  });
+
+  it('getBlobBuffer returns cached buffer on repeat reads', async () => {
+    const blob = new Blob([new Uint8Array([4, 5, 6])], { type: 'image/png' });
+    await saveBlob('cache-key', blob, 'image/png');
+    const first = await getBlobBuffer('cache-key');
+    const second = await getBlobBuffer('cache-key');
+    expect(first?.mimeType).toBe('image/png');
+    expect(first?.data).toBe(second?.data);
   });
 
   it('deleteBlob removes record', async () => {

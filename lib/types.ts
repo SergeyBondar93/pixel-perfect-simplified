@@ -79,7 +79,7 @@ export type MessageType =
   | { type: 'GET_STATE' }
   | { type: 'SET_STATE'; state: PageState }
   | { type: 'UPDATE_LAYER'; layerId: string; patch: Partial<Layer> }
-  | { type: 'SET_ACTIVE_LAYER'; layerId: string | null }
+  | { type: 'SET_ACTIVE_LAYER'; layerId: string | null; patch?: Partial<Layer> }
   | { type: 'ADD_LAYER'; layer: Layer }
   | { type: 'REMOVE_LAYER'; layerId: string }
   | { type: 'LAYER_MOVED'; layerId: string; x: number; y: number }

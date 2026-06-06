@@ -1,4 +1,4 @@
-import { deleteBlob, getBlob } from '@/lib/storage';
+import { deleteBlob, getBlobBuffer } from '@/lib/storage';
 import { onMessage } from '@/lib/messaging';
 import type { MessageType } from '@/lib/types';
 import { arrayBufferToBase64 } from '@/lib/thumbnail';
@@ -53,18 +53,17 @@ export default defineBackground(() => {
       case 'REQUEST_BLOB': {
         ppLog('background', 'REQUEST_BLOB handler start', { blobKey: message.blobKey });
         return (async () => {
-          const record = await getBlob(message.blobKey);
+          const record = await getBlobBuffer(message.blobKey);
           if (!record) {
             ppError('background', 'REQUEST_BLOB: blob not in IndexedDB', { blobKey: message.blobKey });
             return { error: 'not found' };
           }
-          const data = await record.blob.arrayBuffer();
           ppLog('background', 'REQUEST_BLOB: returning blob', {
             blobKey: message.blobKey,
-            bytes: data.byteLength,
+            bytes: record.data.byteLength,
             mimeType: record.mimeType,
           });
-          return { dataBase64: arrayBufferToBase64(data), mimeType: record.mimeType };
+          return { dataBase64: arrayBufferToBase64(record.data), mimeType: record.mimeType };
         })();
       }
       case 'DELETE_BLOB':

@@ -23,6 +23,7 @@ import {
   resolveImageMimeType,
 } from '@/lib/thumbnail';
 import { ppError, ppLog, ppWarn } from '@/lib/logger';
+import { patchLayerInState } from '@/lib/content-state';
 import { resolveThumbnailClick } from '@/lib/thumbnail-click';
 
 let state: PageState | null = null;
@@ -163,13 +164,23 @@ async function handleThumbnailClick(layerId: string): Promise<void> {
 
   switch (action.kind) {
     case 'show-and-activate':
-      await sendToContent({ type: 'UPDATE_LAYER', layerId: action.layerId, patch: { visible: true } });
-      await sendToContent({ type: 'SET_ACTIVE_LAYER', layerId: action.layerId });
+      state = patchLayerInState(state, action.layerId, { visible: true });
+      state = { ...state, activeLayerId: action.layerId };
+      render();
+      await sendToContent({
+        type: 'SET_ACTIVE_LAYER',
+        layerId: action.layerId,
+        patch: { visible: true },
+      });
       break;
     case 'hide':
+      state = patchLayerInState(state, action.layerId, { visible: false });
+      render();
       await sendToContent({ type: 'UPDATE_LAYER', layerId: action.layerId, patch: { visible: false } });
       break;
     case 'activate':
+      state = { ...state, activeLayerId: action.layerId };
+      render();
       await sendToContent({ type: 'SET_ACTIVE_LAYER', layerId: action.layerId });
       break;
   }

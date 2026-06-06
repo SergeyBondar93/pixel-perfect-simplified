@@ -11,7 +11,14 @@ import {
   OVERLAY_SHADOW_CSS,
   resetLayerInViewport,
 } from '@/lib/overlay-geometry';
-import { applyCssStyles, clearOverlayCanvas, loadBufferToCanvas } from '@/lib/overlay-canvas';
+import { applyCssStyles, clearOverlayCanvas } from '@/lib/overlay-canvas';
+import {
+  decodeAndCacheLayerImage,
+  drawCachedLayerImage,
+  evictLayerImageCache,
+  hasCachedLayerImage,
+  prefetchLayerImage,
+} from '@/lib/layer-image-cache';
 import {
   addLayerToState,
   getActiveLayerFromState,
@@ -45,12 +52,26 @@ function clearLayerImage(): void {
   imageReady = false;
 }
 
+function prefetchInactiveLayers(): void {
+  const activeId = state.activeLayerId;
+  for (const layer of state.layers) {
+    if (layer.id === activeId) continue;
+    prefetchLayerImage(layer.blobKey, () => fetchBlobFromExtension(layer.blobKey));
+  }
+}
+
 async function loadBlobForLayer(layer: Layer): Promise<void> {
-  ppLog('content', 'loadBlobForLayer START', { layerId: layer.id, blobKey: layer.blobKey });
-  clearLayerImage();
+  ppLog('content', 'loadBlobForLayer START', { layerId: layer.id, blobKey: layer.blobKey, cached: hasCachedLayerImage(layer.blobKey) });
 
   if (!canvasEl) {
     ppError('content', 'loadBlobForLayer: canvasEl is null');
+    return;
+  }
+
+  const cached = drawCachedLayerImage(canvasEl, layer.blobKey);
+  if (cached) {
+    imageReady = true;
+    ppLog('content', 'loadBlobForLayer DONE (cache hit)', cached);
     return;
   }
 
@@ -61,11 +82,12 @@ async function loadBlobForLayer(layer: Layer): Promise<void> {
   }
 
   try {
-    ppLog('content', 'loadBlobForLayer: createImageBitmap → canvas', {
+    ppLog('content', 'loadBlobForLayer: decode → cache → canvas', {
       bytes: record.data.byteLength,
       mimeType: record.mimeType,
     });
-    const loaded = await loadBufferToCanvas(canvasEl, record.data, record.mimeType);
+    const loaded = await decodeAndCacheLayerImage(layer.blobKey, record.data, record.mimeType);
+    drawCachedLayerImage(canvasEl, layer.blobKey);
     imageReady = true;
 
     if (loaded.width !== layer.naturalWidth || loaded.height !== layer.naturalHeight) {
@@ -132,6 +154,7 @@ async function initState(): Promise<void> {
   if (layer) await loadBlobForLayer(layer);
   else clearLayerImage();
   renderOverlay();
+  prefetchInactiveLayers();
 }
 
 function mountOverlayHost(): HTMLElement {
@@ -306,13 +329,18 @@ export default defineContentScript({
           });
 
         case 'SET_ACTIVE_LAYER':
-          state = { ...state, activeLayerId: message.layerId };
           return (async () => {
+            if (message.layerId && message.patch) {
+              state = patchLayerInState(state, message.layerId, message.patch);
+            }
+            state = { ...state, activeLayerId: message.layerId };
             const layer = getActiveLayer();
             if (layer) await loadBlobForLayer(layer);
             else clearLayerImage();
             renderOverlay();
-            await persistNow();
+            prefetchInactiveLayers();
+            void persist();
+            chrome.runtime.sendMessage({ type: 'STATE_CHANGED', state }).catch(() => {});
             return { state };
           })();
 
@@ -321,6 +349,7 @@ export default defineContentScript({
             state = addLayerToState(state, message.layer, getCurrentUrlKey());
             await loadBlobForLayer(message.layer);
             renderOverlay();
+            prefetchInactiveLayers();
             await persistNow();
             chrome.runtime.sendMessage({ type: 'STATE_CHANGED', state }).catch(() => {});
             return { state };
@@ -329,7 +358,10 @@ export default defineContentScript({
         case 'REMOVE_LAYER':
           return (async () => {
             const layer = state.layers.find((l) => l.id === message.layerId);
-            if (layer) await deleteBlobViaExtension(layer.blobKey);
+            if (layer) {
+              evictLayerImageCache(layer.blobKey);
+              await deleteBlobViaExtension(layer.blobKey);
+            }
             state = removeLayerFromState(state, message.layerId);
             const active = getActiveLayer();
             if (active) await loadBlobForLayer(active);

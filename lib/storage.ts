@@ -58,8 +58,42 @@ export async function getBlob(key: string): Promise<{ blob: Blob; mimeType: stri
   return { blob: record.blob, mimeType: record.mimeType };
 }
 
+const blobBufferCache = new Map<string, { data: ArrayBuffer; mimeType: string }>();
+
+async function blobToArrayBuffer(blob: Blob): Promise<ArrayBuffer> {
+  if (typeof blob.arrayBuffer === 'function') {
+    return blob.arrayBuffer();
+  }
+  return new Response(blob).arrayBuffer();
+}
+
+/** Cached ArrayBuffer read for extension messaging (avoids repeated IndexedDB + decode). */
+export async function getBlobBuffer(
+  key: string,
+): Promise<{ data: ArrayBuffer; mimeType: string } | undefined> {
+  const cached = blobBufferCache.get(key);
+  if (cached) {
+    ppLog('storage', 'getBlobBuffer cache hit', { key, bytes: cached.data.byteLength });
+    return cached;
+  }
+
+  const record = await getBlob(key);
+  if (!record) return undefined;
+
+  const data = await blobToArrayBuffer(record.blob);
+  const entry = { data, mimeType: record.mimeType };
+  blobBufferCache.set(key, entry);
+  ppLog('storage', 'getBlobBuffer cached', { key, bytes: data.byteLength });
+  return entry;
+}
+
+export function evictBlobBufferCache(key: string): void {
+  blobBufferCache.delete(key);
+}
+
 export async function deleteBlob(key: string): Promise<void> {
   ppLog('storage', 'deleteBlob', { key });
+  evictBlobBufferCache(key);
   const db = await getDb();
   await db.delete('blobs', key);
   ppLog('storage', 'deleteBlob done', { key });
