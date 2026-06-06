@@ -4,6 +4,7 @@ import {
   test,
   expect,
   waitForOverlayCanvas,
+  waitForOverlayCanvasHidden,
   getOverlayCanvasSize,
   uploadLayer,
   uploadMultipleLayers,
@@ -190,6 +191,30 @@ test.describe('Pixel Perfect E2E', () => {
     await testPage.waitForTimeout(300);
     await waitForOverlayCanvas(testPage);
     expect((await getOverlayCanvasSize(testPage)).width).toBe(400);
+  });
+
+  test('click active thumbnail hides layer; click again shows it', async ({ testPage, sidePanel }) => {
+    await waitForOverlayCanvas(testPage);
+    const activeThumb = sidePanel.locator('.thumb.active');
+    await expect(activeThumb).toHaveCount(1);
+
+    await activeThumb.click();
+    await waitForOverlayCanvasHidden(testPage);
+    await expect(activeThumb).toHaveClass(/hidden/);
+
+    await activeThumb.click();
+    await waitForOverlayCanvas(testPage);
+    await expect(activeThumb).not.toHaveClass(/hidden/);
+  });
+
+  test('uploaded layer is visible even when overlay was hidden', async ({ testPage, sidePanel }) => {
+    await waitForOverlayCanvas(testPage);
+    await sidePanel.locator('#toggle-overlay').click();
+    await waitForOverlayCanvasHidden(testPage);
+
+    await uploadLayer(sidePanel, testPage, 'mockup-blue.png');
+    await waitForOverlayCanvas(testPage);
+    await expect(sidePanel.locator('.thumb.active')).not.toHaveClass(/hidden/);
   });
 
   test('drag overlay updates position and syncs to side panel', async ({ testPage, sidePanel }) => {

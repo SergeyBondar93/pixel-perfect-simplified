@@ -34,6 +34,22 @@ describe('content-state', () => {
     const next = addLayerToState(state, layerA, 'u');
     expect(next.layers).toHaveLength(1);
     expect(next.activeLayerId).toBe('a');
+    expect(next.layers[0]!.visible).toBe(true);
+    expect(next.overlayVisible).toBe(true);
+  });
+
+  it('addLayerToState forces visible and shows overlay even when hidden', () => {
+    const hidden = { ...layerA, visible: false };
+    const state: PageState = {
+      ...createDefaultPageState('u'),
+      layers: [hidden],
+      activeLayerId: 'a',
+      overlayVisible: false,
+    };
+    const next = addLayerToState(state, layerB, 'u');
+    expect(next.layers[1]!.visible).toBe(true);
+    expect(next.activeLayerId).toBe('b');
+    expect(next.overlayVisible).toBe(true);
   });
 
   it('removeLayerFromState removes and reassigns active', () => {

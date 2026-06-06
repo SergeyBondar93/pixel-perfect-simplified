@@ -24,11 +24,13 @@ export function patchLayerInState(state: PageState, layerId: string, patch: Part
 }
 
 export function addLayerToState(state: PageState, layer: Layer, urlKey: string): PageState {
+  const nextLayer = { ...layer, visible: true };
   return {
     ...state,
     urlKey,
-    layers: [...state.layers, layer],
-    activeLayerId: layer.id,
+    layers: [...state.layers, nextLayer],
+    activeLayerId: nextLayer.id,
+    overlayVisible: true,
   };
 }
 

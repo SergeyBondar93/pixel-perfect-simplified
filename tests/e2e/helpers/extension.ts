@@ -134,14 +134,23 @@ export async function waitForContentScript(page: Page): Promise<void> {
 
 export async function waitForOverlayCanvas(page: Page): Promise<void> {
   await expect.poll(async () => {
-    return page.evaluate(() => {
-      const host = document.getElementById('pixel-perfect-root');
-      const canvas = host?.shadowRoot?.querySelector('canvas.pp-layer');
-      if (!canvas) return false;
-      const el = canvas as HTMLCanvasElement;
-      return el.width > 0 && el.height > 0 && getComputedStyle(el).display !== 'none';
-    });
+    return isOverlayCanvasVisible(page);
   }, { timeout: 20000, intervals: [300, 500, 1000] }).toBe(true);
+}
+
+export async function isOverlayCanvasVisible(page: Page): Promise<boolean> {
+  return page.evaluate(() => {
+    const canvas = document.getElementById('pixel-perfect-root')
+      ?.shadowRoot?.querySelector('canvas.pp-layer') as HTMLCanvasElement | null;
+    if (!canvas) return false;
+    return canvas.width > 0 && canvas.height > 0 && getComputedStyle(canvas).display !== 'none';
+  });
+}
+
+export async function waitForOverlayCanvasHidden(page: Page): Promise<void> {
+  await expect.poll(async () => {
+    return !(await isOverlayCanvasVisible(page));
+  }, { timeout: 10000, intervals: [200, 400, 800] }).toBe(true);
 }
 
 export async function getOverlayCanvasSize(page: Page): Promise<{ width: number; height: number }> {

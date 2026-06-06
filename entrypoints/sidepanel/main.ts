@@ -23,6 +23,7 @@ import {
   resolveImageMimeType,
 } from '@/lib/thumbnail';
 import { ppError, ppLog, ppWarn } from '@/lib/logger';
+import { resolveThumbnailClick } from '@/lib/thumbnail-click';
 
 let state: PageState | null = null;
 let tabId: number | null = null;
@@ -155,6 +156,25 @@ async function sendToContent(message: Parameters<typeof sendToContentTab>[1]): P
   }
 }
 
+async function handleThumbnailClick(layerId: string): Promise<void> {
+  if (!state) return;
+  const action = resolveThumbnailClick(state.layers, state.activeLayerId, layerId);
+  if (!action) return;
+
+  switch (action.kind) {
+    case 'show-and-activate':
+      await sendToContent({ type: 'UPDATE_LAYER', layerId: action.layerId, patch: { visible: true } });
+      await sendToContent({ type: 'SET_ACTIVE_LAYER', layerId: action.layerId });
+      break;
+    case 'hide':
+      await sendToContent({ type: 'UPDATE_LAYER', layerId: action.layerId, patch: { visible: false } });
+      break;
+    case 'activate':
+      await sendToContent({ type: 'SET_ACTIVE_LAYER', layerId: action.layerId });
+      break;
+  }
+}
+
 function renderThumbnails(): void {
   els.thumbnails.innerHTML = '';
   if (!state) return;
@@ -162,14 +182,17 @@ function renderThumbnails(): void {
   for (const layer of state.layers) {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'thumb' + (layer.id === state.activeLayerId ? ' active' : '');
-    btn.title = layer.name;
+    const classes = ['thumb'];
+    if (layer.id === state.activeLayerId) classes.push('active');
+    if (!layer.visible) classes.push('hidden');
+    btn.className = classes.join(' ');
+    btn.title = layer.visible ? layer.name : `${layer.name} (hidden)`;
     const img = document.createElement('img');
     img.src = layer.thumbDataUrl;
     img.alt = layer.name;
     btn.appendChild(img);
     btn.addEventListener('click', () => {
-      void sendToContent({ type: 'SET_ACTIVE_LAYER', layerId: layer.id });
+      void handleThumbnailClick(layer.id);
     });
     els.thumbnails.appendChild(btn);
   }

@@ -87,6 +87,14 @@ body {
   box-shadow: 0 0 0 1px #6c8cff;
 }
 
+.thumb.hidden {
+  opacity: 0.45;
+}
+
+.thumb.hidden img {
+  filter: grayscale(0.6);
+}
+
 .add-btn {
   display: flex;
   align-items: center;
